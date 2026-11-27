@@ -7,7 +7,7 @@ name = "ipythonng"
 dynamic = ["version"]
 description = "IPython extension for terminal markdown, kitty images, and richer output history"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "fastcore>=2.1.6",
     "ipython>=9.0",

@@ -1,3 +1,12 @@
+"""IPython terminal extension adding Rich markdown, Kitty inline PNGs, fuller output history, and PTY job control.
+
+Load via `ipython --ext ipythonng` or `%load_ext ipythonng`. In terminal shells (`TerminalInteractiveShell`, not `ZMQInteractiveShell`), the extension registers `text/markdown` (via Rich) and `image/png` (via `kittytgp`, falling back to `[image/png]` when stdout is not a TTY), patches `%matplotlib inline` to avoid GUI hook noise, routes `!cmd` shell commands through a suspendable PTY with `%jobs`/`%fg`/`%bg` magics, enables `fastcore.aio` async magics, and flattens streams, display objects, and tracebacks into `HistoryManager` output history when `db_log_output` is enabled.
+
+Importing this module also patches `inspect.getfile` (returning `str`), `SyntaxTB.structured_traceback` (coercing non-`str` syntax messages), and `TerminalInteractiveShell.check_complete` (treating single-line automagic/alias invocations as complete).
+"""
+# - order: 1
+# - title: IPython extension
+
 import base64,fcntl,inspect,io,os,pty,signal,sys,termios,tty
 from contextlib import redirect_stdout
 from types import MethodType
@@ -15,6 +24,8 @@ from IPython.terminal.interactiveshell import TerminalInteractiveShell
 from kittytgp import build_render_bytes
 from rich.console import Console
 from rich.markdown import Markdown as RichMarkdown
+
+__all__ = ["load_ipython_extension", "unload_ipython_extension", "IPythonNGExtension", "JobMagics"]
 
 @patch_to(inspect, nm="getfile")
 def _getfile(obj): return str(inspect._orig_getfile(obj))
@@ -115,41 +126,35 @@ def _finish_fg(shell, job):
         ext = getattr(shell, '_ipythonng_extension', None)
         if ext: ext._pty_output = clean
 
-@magics_class
-class JobMagics(Magics):
-    "Job control magics: `%jobs`, `%fg`, `%bg`"
-    def _pick(self, line):
-        jobs = self.shell._ipythonng_jobs
-        try: n = int(line) if line.strip() else max(jobs, default=0)
-        except ValueError: n = None
-        if n not in jobs: return print(f'no such job: {line.strip() or "(none)"}', file=sys.stderr)
-        return jobs[n]
 
-    def _resume(self, line):
-        if (j := self._pick(line)) is None: return
-        try: os.killpg(j.pgid, signal.SIGCONT)
-        except ProcessLookupError: pass
-        j.state = 'running'
-        return j
-
-    @line_magic
-    def jobs(self, line=''):
-        "List stopped and backgrounded jobs"
-        for n,j in sorted(self.shell._ipythonng_jobs.items()): print(f'[{n}]  {j.status():8} {j.cmd}')
-
-    @line_magic
-    def fg(self, line=''):
-        "Resume job `line` (default: most recent) in the foreground"
-        if (j := self._resume(line)) is not None: _run_fg(self.shell, j)
-
-    @line_magic
-    def bg(self, line=''):
-        "Resume job `line` (default: most recent) in the background"
-        self._resume(line)
+def load_ipython_extension(
+    shell, # Active IPython `InteractiveShell` instance
+) -> None:
+    "Register `JobMagics`, enable async magics, and install `IPythonNGExtension` on `shell` (idempotent)."
+    if getattr(shell, "_ipythonng_extension", None) is not None: return
+    shell._ipythonng_jobs = getattr(shell, "_ipythonng_jobs", {})
+    shell.register_magics(JobMagics(shell))
+    enable_async_magics(shell)
+    extension = IPythonNGExtension(shell)
+    extension.load()
+    shell._ipythonng_extension = extension
 
 
+def unload_ipython_extension(
+    shell, # Active IPython `InteractiveShell` instance
+) -> None:
+    "Revert `IPythonNGExtension` hooks and disable async magics on `shell` (no-op if not loaded)."
+    extension = getattr(shell, "_ipythonng_extension", None)
+    if extension is None: return
+    extension.unload()
+    disable_async_magics(shell)
+    del shell._ipythonng_extension
 class IPythonNGExtension:
-    def __init__(self, shell):
+    "Controller that installs and cleanly reverts `ipythonng` renderers, history logging, matplotlib, and PTY hooks on an IPython shell."
+    def __init__(
+        self,
+        shell, # Active IPython `InteractiveShell` instance
+    ):
         self.shell = shell
         self.history_manager = shell.history_manager
         self._original_store_output = self.history_manager.store_output
@@ -163,12 +168,14 @@ class IPythonNGExtension:
         self._pty_output = None
 
     def load(self):
+        "Install MIME renderers, deferred history logging, inline matplotlib support, and PTY `!` execution."
         self._install_renderers()
         self._install_history_patch()
         self._install_matplotlib_patch()
         self._install_system_pty()
 
     def unload(self):
+        "Unregister event hooks and restore original renderers, history, matplotlib, and `shell.system` handlers."
         for event, callback in self._registered_events: self.shell.events.unregister(event, callback)
         self._registered_events.clear()
 
@@ -336,21 +343,36 @@ class IPythonNGExtension:
         should_store = self.history_manager.db_log_output and flat_output is not None
         self._pending_store_output.discard(execution_count)
         if should_store: self._original_store_output(execution_count)
+@magics_class
+class JobMagics(Magics):
+    "IPython line magics `%jobs`, `%fg`, and `%bg` for managing suspended or backgrounded PTY commands."
+    def _pick(self, line):
+        jobs = self.shell._ipythonng_jobs
+        try: n = int(line) if line.strip() else max(jobs, default=0)
+        except ValueError: n = None
+        if n not in jobs: return print(f'no such job: {line.strip() or "(none)"}', file=sys.stderr)
+        return jobs[n]
+
+    def _resume(self, line):
+        if (j := self._pick(line)) is None: return
+        try: os.killpg(j.pgid, signal.SIGCONT)
+        except ProcessLookupError: pass
+        j.state = 'running'
+        return j
+
+    @line_magic
+    def jobs(self, line: str = ''): # Ignored; prints numbered job statuses to stdout
+        "List stopped and backgrounded PTY jobs."
+        for n,j in sorted(self.shell._ipythonng_jobs.items()): print(f'[{n}]  {j.status():8} {j.cmd}')
+
+    @line_magic
+    def fg(self, line: str = ''): # Job number (defaults to most recent)
+        "Resume a stopped or backgrounded job in the foreground."
+        if (j := self._resume(line)) is not None: _run_fg(self.shell, j)
+
+    @line_magic
+    def bg(self, line: str = ''): # Job number (defaults to most recent)
+        "Resume a stopped job in the background."
+        self._resume(line)
 
 
-def load_ipython_extension(shell):
-    if getattr(shell, "_ipythonng_extension", None) is not None: return
-    shell._ipythonng_jobs = getattr(shell, "_ipythonng_jobs", {})
-    shell.register_magics(JobMagics(shell))
-    enable_async_magics(shell)
-    extension = IPythonNGExtension(shell)
-    extension.load()
-    shell._ipythonng_extension = extension
-
-
-def unload_ipython_extension(shell):
-    extension = getattr(shell, "_ipythonng_extension", None)
-    if extension is None: return
-    extension.unload()
-    disable_async_magics(shell)
-    del shell._ipythonng_extension

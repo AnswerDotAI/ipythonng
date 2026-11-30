@@ -2,6 +2,4 @@
 
 __version__ = "0.0.5"
 
-from .extension import load_ipython_extension, unload_ipython_extension
-
-__all__ = ["__version__", "load_ipython_extension", "unload_ipython_extension"]
+from .extension import *

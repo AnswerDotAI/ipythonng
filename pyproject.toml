@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ipythonng"
-dynamic = ["version"]
 description = "IPython extension for terminal markdown, kitty images, and richer output history"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -14,12 +13,10 @@ dependencies = [
     "kittytgp>=0.0.2",
     "rich>=13.0",
 ]
+version = "0.0.5"
 
 [project.scripts]
 ipythonng = "ipythonng.cli:main"
-
-[tool.setuptools.dynamic]
-version = { attr = "ipythonng.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["ipythonng"]

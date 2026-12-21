@@ -11,6 +11,7 @@ ipythonng -c "print(1 + 1)"
 # - title: CLI launcher
 
 import os, re, sys
+from collections import deque
 from IPython import start_ipython
 
 __all__ = ["main", "parse_flags"]
@@ -36,18 +37,15 @@ def parse_flags(
     assert ng == ["-r", "-p", "5"] and ipy == ["-c", "print(3)"]
     ```
     """
-    if args is None: args = sys.argv[1:]
+    pending = deque(sys.argv[1:] if args is None else args)
     ng_flags, ipython_args = [], []
-    i = 0
-    while i < len(args):
-        m = re.match(r"^-([a-zA-Z]+)$", args[i])
-        if m and not any(c in _IPYTHON_SHORT for c in m.group(1)):
-            for c in m.group(1): ng_flags.append(f"-{c}")
-            if i + 1 < len(args) and not args[i + 1].startswith("-"):
-                ng_flags.append(args[i + 1])
-                i += 1
-        else: ipython_args.append(args[i])
-        i += 1
+    while pending:
+        arg = pending.popleft()
+        m = re.match(r"^-([a-zA-Z]+)$", arg)
+        if m and _IPYTHON_SHORT.isdisjoint(m[1]):
+            ng_flags.extend(f"-{c}" for c in m[1])
+            if pending and not pending[0].startswith("-"): ng_flags.append(pending.popleft())
+        else: ipython_args.append(arg)
     if ng_flags: os.environ["IPYTHONNG_FLAGS"] = " ".join(ng_flags)
     else: os.environ.pop("IPYTHONNG_FLAGS", None)
     return ng_flags, ipython_args

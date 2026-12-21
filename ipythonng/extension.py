@@ -20,6 +20,7 @@ from IPython.core.magic import Magics, line_magic, magics_class
 from .jobs import spawn_job, copy_job, finish_job
 from IPython.core.ultratb import SyntaxTB
 from IPython.core.prefilter import is_shadowed
+from IPython.core.splitinput import LineInfo
 from IPython.terminal.interactiveshell import TerminalInteractiveShell
 from kittytgp import build_render_bytes
 from rich.console import Console
@@ -40,8 +41,8 @@ def check_complete(self:TerminalInteractiveShell, code):
     "Complete when the prefilter will hand a single-line command to a magic or alias, else defer to Python judgment"
     line = code.strip()
     if '\n' not in line:
-        word,_,rest = line.partition(' ')
-        if self.automagic and rest[:1] not in ('=',',') and self.find_magic(word) and not is_shadowed(word, self):
+        cmd = LineInfo(line)
+        if self.automagic and not cmd.esc and not cmd.the_rest.startswith(('=',',')) and self.find_magic(cmd.ifun) and not is_shadowed(cmd.ifun, self):
             return 'complete', ''
     return self._orig_check_complete(code)
 

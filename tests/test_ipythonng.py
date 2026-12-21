@@ -9,19 +9,19 @@ PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAQAAABi6S9dAAAADElEQVR4
 
 def test_command_python_and_async_magic_input(shell, tmp_path):
     with modified_env('IPYTHONNG_FLAGS'):
-        assert parse_flags(['-rp', '5', '-c', 'print(3)']) == (['-r', '-p', '5'], ['-c', 'print(3)'])
+        assert parse_flags(['-rp', '-z', '5', 'x', '-c', 'print(3)']) == (['-r', '-p', '-z', '5'], ['x', '-c', 'print(3)'])
         assert parse_flags(['-m', 'foo']) == ([], ['-m', 'foo'])
     target = tmp_path/'nbs/01_drafting'
     target.mkdir(parents=True)
     shell.run_line_magic('cd', str(tmp_path))
     shell.alias_manager.define_alias('say', 'echo')
-    assert shell.check_complete('say nbs/01_drafting.ipynb') == ('complete', '')
-    assert 'nbs/01_drafting.ipynb' in run(shell, 'say nbs/01_drafting.ipynb')
+    assert shell.check_complete('say\tnbs/01_drafting.ipynb') == ('complete', '')
+    assert 'nbs/01_drafting.ipynb' in run(shell, 'say\tnbs/01_drafting.ipynb')
     assert shell.check_complete('cd nbs/01_drafting')[0] == 'complete'
     run(shell, 'cd nbs/01_drafting')
     assert os.getcwd() == str(target)
-    assert shell.check_complete('ls = (1,')[0] == 'incomplete'
-    run(shell, 'ls = (1,\n2)')
+    assert shell.check_complete('ls  = (1,')[0] == 'incomplete'
+    run(shell, 'ls  = (1,\n2)')
     assert shell.user_ns['ls'] == (1, 2)
     shell.user_ns['say'] = 1
     assert shell.check_complete('say nbs/01_drafting.ipynb')[0] == 'invalid'

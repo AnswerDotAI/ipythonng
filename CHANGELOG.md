@@ -2,6 +2,21 @@
 
 <!-- do not remove -->
 
+## 0.0.5
+
+### New Features
+
+- Stop continuation prompt for single-line alias/magic commands ([#9](https://github.com/AnswerDotAI/ipythonng/pull/9)), thanks to [@ncoop57](https://github.com/ncoop57)
+- Add job control for PTY shell commands ([#8](https://github.com/AnswerDotAI/ipythonng/pull/8)), thanks to [@ncoop57](https://github.com/ncoop57)
+
+### Bug Fixes
+
+- Fix automagic completeness checks ([#13](https://github.com/AnswerDotAI/ipythonng/pull/13)), thanks to [@jph00](https://github.com/jph00)
+- reset all job-control and standard signal dispositions before exec in _shepherd ([#12](https://github.com/AnswerDotAI/ipythonng/pull/12)), thanks to [@ncoop57](https://github.com/ncoop57)
+- Skip MIME renderer install when unsupported ([#11](https://github.com/AnswerDotAI/ipythonng/pull/11)), thanks to [@KeremTurgutlu](https://github.com/KeremTurgutlu)
+- Fix pty output dropped and leaked across cells ([#7](https://github.com/AnswerDotAI/ipythonng/pull/7)), thanks to [@ncoop57](https://github.com/ncoop57)
+
+
 ## 0.0.4
 
 ### New Features
@@ -27,4 +42,3 @@
 ## 0.0.1
 
 - init release
-

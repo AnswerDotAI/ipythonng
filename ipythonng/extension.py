@@ -10,7 +10,6 @@ Importing this module also patches `inspect.getfile` (returning `str`), `SyntaxT
 import base64,fcntl,inspect,io,os,pty,signal,sys,termios,tty
 from contextlib import redirect_stdout
 from types import MethodType
-from typing import Any
 
 from fastcore.basics import patch,patch_to
 from fastcore.aio import enable_async_magics, disable_async_magics
@@ -47,9 +46,6 @@ def check_complete(self:TerminalInteractiveShell, code):
     return self._orig_check_complete(code)
 
 
-_DEFAULT_CELL_SIZE = (8, 16)
-
-
 def _register_mime_renderer(shell, mime, handler):
     active_types = shell.display_formatter.active_types
     if mime not in active_types: active_types.append(mime)
@@ -66,18 +62,6 @@ def _is_tty(stream) -> bool:
 def _is_inline_backend(backend: str | None) -> bool:
     if not backend: return False
     return backend.lower() in {"inline", "module://matplotlib_inline.backend_inline"}
-
-
-class _RenderTarget:
-    def __init__(self, stream): self.stream = stream
-
-    def fileno(self) -> int:
-        for candidate in (getattr(self.stream, "buffer", None), self.stream, getattr(sys.__stdout__, "buffer", None), sys.__stdout__):
-            fileno = getattr(candidate, "fileno", None)
-            if fileno is None: continue
-            try: return fileno()
-            except Exception: continue
-        return 1
 
 
 def _set_pty_size(master_fd):
@@ -199,8 +183,8 @@ class IPythonNGExtension:
         except Exception: ZMQInteractiveShell = None
         if ZMQInteractiveShell is not None and isinstance(self.shell, ZMQInteractiveShell): return
         if not hasattr(self.shell, "mime_renderers"): return
-        self._add_renderer("text/markdown", self._handle_text_markdown)
-        self._add_renderer("image/png", self._handle_image_png)
+        self._add_renderer("text/markdown", self._render_markdown)
+        self._add_renderer("image/png", self._render_png)
 
     def _add_renderer(self, mime: str, handler):
         self._rendered_mimes[mime] = self.shell.mime_renderers.get(mime)
@@ -232,7 +216,7 @@ class IPythonNGExtension:
         flush = getattr(stream, "flush", None)
         if flush is not None: flush()
 
-    def _render_markdown(self, markdown_text: str):
+    def _render_markdown(self, markdown_text: str, metadata=None):
         stream = self._output_stream()
         console = Console(file=stream, force_terminal=_is_tty(stream), highlight=False, soft_wrap=True)
         console.print(RichMarkdown(markdown_text))
@@ -277,32 +261,16 @@ class IPythonNGExtension:
         displayhook = getattr(self.shell, "displayhook", None)
         return bool(displayhook and displayhook.is_active and not displayhook.prompt_end_newline)
 
-    def _render_png(self, png_b64: str, metadata: dict[str, Any] | None):
+    def _render_png(self, png_b64: str | bytes, metadata=None):
         stream = self._output_stream()
-        if not _is_tty(stream):
-            self._write("[image/png]\n")
-            return
-
-        target = _RenderTarget(stream)
+        if not _is_tty(stream): return self._write("[image/png]\n")
         try:
-            png_bytes = png_b64 if isinstance(png_b64, bytes) else base64.b64decode(png_b64)
-            payload = build_render_bytes(png_bytes, out=target)
-        except RuntimeError:
-            try:
-                payload = build_render_bytes(png_bytes, out=target, cell_width_px=_DEFAULT_CELL_SIZE[0], cell_height_px=_DEFAULT_CELL_SIZE[1])
-            except Exception:
-                self._write("[image/png]\n")
-                return
-        except Exception:
-            self._write("[image/png]\n")
-            return
-
+            png = png_b64 if isinstance(png_b64, bytes) else base64.b64decode(png_b64)
+            try: payload = build_render_bytes(png, out=stream)
+            except RuntimeError: payload = build_render_bytes(png, out=stream, cell_width_px=8, cell_height_px=16)
+        except Exception: return self._write("[image/png]\n")
         if self._needs_execute_result_newline(): self._write("\n")
         self._write(payload.decode("utf-8"))
-
-    def _handle_text_markdown(self, markdown_text: str, metadata=None): self._render_markdown(markdown_text)
-
-    def _handle_image_png(self, png_b64: str, metadata=None): self._render_png(png_b64, metadata)
 
     def _render_history_output(self, output) -> str:
         if output.output_type in {"out_stream", "err_stream"}: return "".join(output.bundle.get("stream", []))

@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.6
+
+### Bug Fixes
+
+- Preserve the selected figure format when re-enabling inline plots ([#14](https://github.com/AnswerDotAI/ipythonng/pull/14)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.5
 
 ### New Features

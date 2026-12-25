@@ -199,7 +199,7 @@ class IPythonNGExtension:
 
     def _install_matplotlib_patch(self):
         self._original_enable_matplotlib = self.shell.enable_matplotlib
-        self.shell.enable_matplotlib = MethodType(lambda shell, gui=None: self._enable_matplotlib(shell, gui), self.shell)
+        self.shell.enable_matplotlib = self._enable_matplotlib
 
     def _install_system_pty(self):
         self._original_system = self.shell.system
@@ -221,39 +221,15 @@ class IPythonNGExtension:
         console = Console(file=stream, force_terminal=_is_tty(stream), highlight=False, soft_wrap=True)
         console.print(RichMarkdown(markdown_text))
 
-    def _current_matplotlib_backend(self) -> str | None:
-        try: import matplotlib
-        except Exception: return None
-        try: return matplotlib.get_backend()
-        except Exception: return None
-
-    def _close_matplotlib_figures(self):
-        try: from matplotlib import pyplot as plt
-        except Exception: return
-        try: plt.close("all")
-        except Exception: return
-
-    def _ensure_inline_figure_formats(self, shell):
-        try:
-            from IPython.core.pylabtools import select_figure_formats
-            from matplotlib.figure import Figure
-            from matplotlib_inline.config import InlineBackend
-        except Exception: return
-        png_formatter = shell.display_formatter.formatters["image/png"]
-        if Figure in png_formatter.type_printers: return
-        cfg = InlineBackend.instance(parent=shell)
-        select_figure_formats(shell, cfg.figure_formats, **cfg.print_figure_kwargs)
-
-    def _enable_matplotlib(self, shell, gui=None):
-        previous_backend = self._current_matplotlib_backend()
+    def _enable_matplotlib(self, gui=None):
+        plt = sys.modules.get("matplotlib.pyplot")
+        close_old = plt is not None and plt.get_fignums() and not _is_inline_backend(plt.get_backend())
         stdout = io.StringIO()
-        with redirect_stdout(stdout): result = self._original_enable_matplotlib(gui)
-        gui_name, backend = result
+        with redirect_stdout(stdout): gui_name, backend = self._original_enable_matplotlib(gui)
         output = stdout.getvalue()
         if _is_inline_backend(backend):
-            self._ensure_inline_figure_formats(shell)
             output = "".join(line for line in output.splitlines(keepends=True) if line.strip() != "No event loop hook running.")
-            if not _is_inline_backend(previous_backend): self._close_matplotlib_figures()
+            if close_old: plt.close("all")
         if output: sys.stdout.write(output)
         return gui_name, backend
 

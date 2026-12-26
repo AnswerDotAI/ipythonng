@@ -13,7 +13,7 @@ dependencies = [
     "kittytgp>=0.0.5",
     "rich>=13.0",
 ]
-version = "0.0.7"
+version = "0.0.8"
 
 [project.scripts]
 ipythonng = "ipythonng.cli:main"

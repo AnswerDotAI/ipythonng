@@ -7,7 +7,7 @@ Importing this module also patches `inspect.getfile` (returning `str`), `SyntaxT
 # - order: 1
 # - title: IPython extension
 
-import base64,fcntl,inspect,io,os,pty,signal,sys,termios,tty
+import base64,fcntl,inspect,io,pty,signal,sys,termios,tty
 from contextlib import redirect_stdout
 from types import MethodType
 
@@ -79,16 +79,14 @@ def _system_pty(self, cmd):
 def _run_fg(shell, job):
     "Attach `job` to the terminal until it exits or is suspended"
     _set_pty_size(job.master_fd)
-    prev_sigwinch = signal.getsignal(signal.SIGWINCH)
-    signal.signal(signal.SIGWINCH, lambda *_: _set_pty_size(job.master_fd))
+    prev_sigwinch = signal.signal(signal.SIGWINCH, lambda *_: _set_pty_size(job.master_fd))
     try:
         mode = termios.tcgetattr(pty.STDIN_FILENO)
         tty.setraw(pty.STDIN_FILENO)
-        restore = True
-    except termios.error: restore = False
+    except termios.error: mode = None
     try: reason = copy_job(job)
     finally:
-        if restore: termios.tcsetattr(pty.STDIN_FILENO, termios.TCSAFLUSH, mode)
+        if mode is not None: termios.tcsetattr(pty.STDIN_FILENO, termios.TCSAFLUSH, mode)
         signal.signal(signal.SIGWINCH, prev_sigwinch)
     if reason=='stopped': _report_stop(shell, job)
     else: _finish_fg(shell, job)
@@ -291,19 +289,12 @@ class IPythonNGExtension:
 @magics_class
 class JobMagics(Magics):
     "IPython line magics `%jobs`, `%fg`, and `%bg` for managing suspended or backgrounded PTY commands."
-    def _pick(self, line):
+    def _resume(self, line):
         jobs = self.shell._ipythonng_jobs
         try: n = int(line) if line.strip() else max(jobs, default=0)
         except ValueError: n = None
         if n not in jobs: return print(f'no such job: {line.strip() or "(none)"}', file=sys.stderr)
-        return jobs[n]
-
-    def _resume(self, line):
-        if (j := self._pick(line)) is None: return
-        try: os.killpg(j.pgid, signal.SIGCONT)
-        except ProcessLookupError: pass
-        j.state = 'running'
-        return j
+        return jobs[n].resume()
 
     @line_magic
     def jobs(self, line: str = ''): # Ignored; prints numbered job statuses to stdout

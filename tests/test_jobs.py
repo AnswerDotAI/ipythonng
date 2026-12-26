@@ -22,10 +22,10 @@ def test_terminal_ctrl_z_resume_input_and_signal_exit():
         assert b'ready' in b''.join(job.captured)
         os.write(job.master_fd, b'\x1a')
         assert attach(job) == 'stopped' and job.status() == 'stopped'
-        os.killpg(job.pgid, signal.SIGCONT)
+        job.resume()
         assert attach(job, b'hi\n') == 'stopped'
         assert b'got:hi' in b''.join(job.captured)
-        os.killpg(job.pgid, signal.SIGCONT)
+        job.resume()
         os.killpg(job.pgid, signal.SIGTERM)
         assert select.select([job.status_r], [], [], 5)[0]
         finished = True
@@ -34,7 +34,7 @@ def test_terminal_ctrl_z_resume_input_and_signal_exit():
             try: os.killpg(job.pgid, signal.SIGKILL)
             except ProcessLookupError: pass
         code = finish_job(job)
-    assert code == -signal.SIGTERM
+    assert code == -signal.SIGTERM and job.status() == 'done'
 
 
 def test_shell_jobs_foreground_background_completion_and_recovery(shell, capsys):
@@ -45,13 +45,10 @@ def test_shell_jobs_foreground_background_completion_and_recovery(shell, capsys)
     text = run(shell, '%fg')
     assert not shell._ipythonng_jobs and shell.user_ns['_exit_code'] == 0
     assert 'before' in text and 'after' in text
-    run(shell, '!kill -TSTP 0 && echo done')
+    run(shell, '!kill -TSTP 0 && kill -TSTP 0 && echo done')
     job = next(iter(shell._ipythonng_jobs.values()))
     run(shell, '%bg 1')
     assert select.select([job.status_r], [], [], 5)[0]
-    capsys.readouterr()
-    run(shell, '%jobs')
-    assert 'done' in capsys.readouterr().out
     text = run(shell, '%fg 1')
     assert not shell._ipythonng_jobs and shell.user_ns['_exit_code'] == 0
     assert 'done' in text

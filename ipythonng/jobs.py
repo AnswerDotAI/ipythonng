@@ -38,13 +38,29 @@ class Job:
 
     def __repr__(self) -> str: return f"Job({self.cmd!r}, pgid={self.pgid}, {self.state})"
 
+    def _read_state(self): self.state = _read_line(self.status_r).strip() or "done"
+
+    def resume(self):
+        "Continue the command's process group and return this job."
+        if self.status() == "done": return self
+        try: os.killpg(self.pgid, signal.SIGCONT)
+        except ProcessLookupError: self.state = "done"
+        else: self.state = "running"
+        return self
+
     def status(self) -> Literal["running", "stopped", "done"]: # Current job state after draining pending shepherd notices
         "Refresh and return `state`, noticing a background job that has stopped or exited."
-        while self.state == "running" and select.select([self.status_r], [], [], 0)[0]:
-            msg = _read_line(self.status_r)
-            if msg.startswith("stopped"): self.state = "stopped"
-            elif not msg: self.state = "done"
+        if self.state == "running" and select.select([self.status_r], [], [], 0)[0]: self._read_state()
         return self.state
+
+    def _forward(self, out_fd):
+        "Capture one chunk of PTY output and forward it. Return False at EOF."
+        try: data = os.read(self.master_fd, 1024)
+        except OSError: return False
+        if not data: return False
+        self.captured.append(data)
+        _writen(out_fd, data)
+        return True
 
 
 def spawn_job(
@@ -76,20 +92,16 @@ def copy_job(
     fds = [job.master_fd, job.status_r, in_fd]
     while True:
         rfds, _, _ = select.select(fds, [], [])
-        if job.master_fd in rfds:
-            try: data = os.read(job.master_fd, 1024)
-            except OSError: data = b""
-            if not data: return "eof"
-            job.captured.append(data)
-            _writen(out_fd, data)
+        if job.master_fd in rfds and not job._forward(out_fd): return "eof"
         if in_fd in rfds:
             data = os.read(in_fd, 1024)
             if data: _writen(job.master_fd, data)
             else: fds.remove(in_fd)
         if job.status_r in rfds:
-            if _read_line(job.status_r).startswith("stopped"):
-                _drain(job, out_fd)
-                job.state = "stopped"
+            job._read_state()
+            if job.state == "stopped":
+                while select.select([job.master_fd], [], [], 0)[0]:
+                    if not job._forward(out_fd): break
                 return "stopped"
             fds.remove(job.status_r)  # EOF: shepherd has exited
 
@@ -99,6 +111,7 @@ def finish_job(
 ) -> int: # Command exit code (negative when terminated by signal `-N`)
     "Reap the shepherd process, then close the PTY and status pipe descriptors."
     _, status = os.waitpid(job.pid, 0)  # reap first: closing the master would SIGHUP the shepherd
+    job.state = "done"
     os.close(job.master_fd)
     os.close(job.status_r)
     ec = os.waitstatus_to_exitcode(status)
@@ -138,13 +151,3 @@ def _shepherd(cmd, sh, status_w):
         else:
             ec = os.waitstatus_to_exitcode(st)
             os._exit(ec if ec >= 0 else 128 - ec)
-
-
-def _drain(job, out_fd):
-    "Forward any buffered pty output."
-    while select.select([job.master_fd], [], [], 0)[0]:
-        try: data = os.read(job.master_fd, 1024)
-        except OSError: return
-        if not data: return
-        job.captured.append(data)
-        _writen(out_fd, data)
